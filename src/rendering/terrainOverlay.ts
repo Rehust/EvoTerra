@@ -1,3 +1,4 @@
+import type { Experiments } from '../simulation/core/experiments.ts'
 import type { FoodSnapshot, TerrainSnapshot } from '../shared/messages.ts'
 import type { WorldBounds } from '../simulation/core/types.ts'
 import { FOOD_PATCH_CAPACITY } from '../simulation/core/config.ts'
@@ -44,7 +45,14 @@ export interface FoodHeatGrid {
 }
 
 /** Overlay switches owned by React, read by the renderer once per frame. */
+export type OverlayToggle = 'moisture' | 'elevation' | 'temperature' | 'grid' | 'foodHeat' | 'senseRadii'
 export interface OverlayOptions {
+  readonly climate?: Experiments
+  readonly group?: number | null
+  readonly route?: number | null
+  readonly moisture?: boolean
+  readonly elevation?: boolean
+  readonly temperature?: boolean
   readonly grid: boolean
   readonly senseRadii: boolean
   readonly foodHeat: boolean

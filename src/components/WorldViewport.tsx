@@ -25,6 +25,7 @@ export function WorldViewport({
   visionRange,
   onPick,
 }: WorldViewportProps) {
+  const renderer = useRef<PixiWorld | null>(null)
   const hostRef = useRef<HTMLDivElement>(null)
   const selectedIdRef = useRef<number | null>(selectedId)
   selectedIdRef.current = selectedId
@@ -34,6 +35,7 @@ export function WorldViewport({
   visionRangeRef.current = visionRange
 
   const [rendererError, setRendererError] = useState<string | null>(null)
+  const [rates, setRates] = useState('')
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
@@ -42,6 +44,7 @@ export function WorldViewport({
 
     let world: PixiWorld | null = null
     let cancelled = false
+    let interval: number | undefined
 
     PixiWorld.create({
       host,
@@ -57,8 +60,25 @@ export function WorldViewport({
           created.destroy()
           return
         }
+        renderer.current = created
         world = created
         setReady(true)
+        let previous = getSnapshot()
+        let frames = created.frameCount
+        let start = performance.now()
+        interval = window.setInterval(() => {
+          const now = performance.now()
+          const current = getSnapshot()
+          const seconds = (now - start) / 1000
+          if (current && previous && previous.runId === current.runId && seconds > 0) {
+            const fps = Math.round((created.frameCount - frames) / seconds)
+            const steps = Math.round((current.tick - previous.tick) / seconds)
+            setRates(fps === 0 && steps === 0 ? 'Idle · 0 steps/s' : `${fps} FPS  ·  ${steps} steps/s`)
+          } else setRates('')
+          previous = current
+          frames = created.frameCount
+          start = now
+        }, 1500)
       })
       .catch((error: unknown) => {
         if (cancelled) return
@@ -71,6 +91,8 @@ export function WorldViewport({
 
     return () => {
       cancelled = true
+      window.clearInterval(interval)
+      renderer.current = null
       world?.destroy()
       world = null
     }
@@ -97,8 +119,14 @@ export function WorldViewport({
         </div>
       ) : null}
 
+      {ready && <div className="map-tools" role="group" aria-label="Map controls">
+        <button className="button" aria-label="Zoom out" onClick={() => renderer.current?.zoom(1 / 1.4)}>−</button>
+        <button className="button" onClick={() => renderer.current?.fit()}>Fit</button>
+        <button className="button" aria-label="Zoom in" onClick={() => renderer.current?.zoom(1.4)}>+</button>
+      </div>}
+      {rates && <span className="performance">{rates}</span>}
       <p className="viewport__hint">
-        Drag to pan · Scroll to zoom · Click a creature to inspect it, or the ground for cell info
+        Drag to pan · Tap to inspect · Focus map and press Enter to cycle creatures
       </p>
     </div>
   )
