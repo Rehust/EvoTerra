@@ -12,5 +12,7 @@ export function greedyFoodSeekingOutputs(inputs: NeuralInputs): NeuralOutputs {
     moveY: hasFood ? inputs.foodDirectionY : 0,
     eat: hasFood ? 1 : 0,
     reproduce: 0,
+    ...(inputs.targetX === undefined ? {} : { attack: 0 }),
+    ...(inputs.hydration === undefined ? {} : { drink: 1 }),
   }
 }

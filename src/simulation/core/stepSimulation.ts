@@ -1,3 +1,10 @@
+import { climateAt } from '../terrain/climate.ts'
+import { updateAnalysis } from '../analytics/update.ts'
+import { formPairs } from '../creatures/pairing.ts'
+import { resolveAttacks } from '../creatures/predation.ts'
+import { temperatureAt } from '../creatures/temperature.ts'
+import { updateWater } from '../creatures/hydration.ts'
+import { habitatAt } from '../terrain/generateTerrain.ts'
 import { rebuildCreatureGrid } from './indexes.ts'
 import { perceiveCreature } from '../creatures/perception.ts'
 import { forward } from '../neural/network.ts'
@@ -17,10 +24,10 @@ import type { FoodResource, SimulationState } from './types.ts'
  * 3. perceive + infer for every creature from the same pre-movement state
  * 4. move in ascending id order (terrain/bounds constraints applied)
  * 5. eat in ascending id order (stable resource contention)
- * 6. apply energy costs, age, cooldown
+ * 6. drink, resolve attacks in ID order, charge thermal and movement costs, age and cooldown
  * 7. mark and remove dead creatures (each counted once)
  * 8. reproduce in ascending id order; newborns are appended and do not act
- * 9. advance tick/time
+ * 9. advance tick/time and sample enabled analytics
  */
 export function stepSimulation(state: SimulationState, timestepSeconds: number): SimulationState {
   if (!Number.isFinite(timestepSeconds) || timestepSeconds < 0) {
@@ -32,7 +39,12 @@ export function stepSimulation(state: SimulationState, timestepSeconds: number):
 
   const { config, terrain, bounds } = state
 
-  stepFoodRegeneration(state.food, timestepSeconds)
+  const e = config.experiments
+  const threshold = (e?.paired ? e.pairedThreshold : undefined) ?? config.reproduction.outputThreshold
+  const births = state.births
+  stepFoodRegeneration(state.food, timestepSeconds, e && (e.seasonTicks || e.events.length)
+    ? p => climateAt(e, state.tick, Math.floor(p.x / terrain.cellSize), Math.floor(p.y / terrain.cellSize)).rate
+    : undefined)
   rebuildCreatureGrid(state)
 
   for (const creature of state.creatures) {
@@ -46,7 +58,7 @@ export function stepSimulation(state: SimulationState, timestepSeconds: number):
     creature.desiredMoveX = outputs.moveX
     creature.desiredMoveY = outputs.moveY
     creature.wantsEat = outputs.eat >= config.creature.eatOutputThreshold
-    creature.wantsReproduce = outputs.reproduce >= config.reproduction.outputThreshold
+    creature.wantsReproduce = outputs.reproduce >= threshold
   }
 
   for (const creature of state.creatures) {
@@ -85,15 +97,21 @@ export function stepSimulation(state: SimulationState, timestepSeconds: number):
     addFoodEnergy(creature, config, consumed)
   }
 
+  if (config.hydration) for (const c of state.creatures) updateWater(c, terrain, timestepSeconds)
+  if (e?.predation) resolveAttacks(state, timestepSeconds)
   let deathsThisStep = 0
   for (const creature of state.creatures) {
-    applyEnergyCosts(creature, config, timestepSeconds)
+    if (!creature.alive) { deathsThisStep++; continue }
+    const stress = e?.temperature ? temperatureAt(state, creature)?.stress ?? 0 : 0
+    applyEnergyCosts(creature, config, timestepSeconds, habitatAt(terrain, creature.x, creature.y).cost, stress)
     creature.ageSeconds += timestepSeconds
     creature.reproductionCooldownSeconds = Math.max(
       0,
       creature.reproductionCooldownSeconds - timestepSeconds,
     )
-    if (creature.energy <= 0) {
+    if (creature.energy <= 0 || creature.hydration === 0) {
+      // Starvation wins ties so simultaneous failures count only once.
+      if (creature.energy > 0) state.dehydrationDeaths++
       creature.alive = false
       deathsThisStep += 1
     }
@@ -110,9 +128,11 @@ export function stepSimulation(state: SimulationState, timestepSeconds: number):
   // Snapshot the parents: newborns must not perceive, move, eat, or reproduce
   // during their birth tick, even though they are appended immediately.
   const parents = state.creatures.slice()
-  for (const parent of parents) tryReproduce(state, parent)
+  if (e?.paired) formPairs(state, parents)
+  else for (const parent of parents) tryReproduce(state, parent)
 
   state.tick += 1
   state.elapsedSeconds += timestepSeconds
+  if (e) updateAnalysis(state, deathsThisStep > 0 || births !== state.births)
   return state
 }

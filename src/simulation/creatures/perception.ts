@@ -1,3 +1,6 @@
+import { senseTarget } from './predation.ts'
+import { temperatureAt } from './temperature.ts'
+import { waterSignals } from './hydration.ts'
 import type {
   CreatureState,
   FoodResource,
@@ -71,6 +74,7 @@ export function perceiveCreature(creature: CreatureState, state: SimulationState
   const edgePressureX = clamp(1 - Math.min(creature.x, bounds.width - creature.x) / margin, 0, 1)
   const edgePressureY = clamp(1 - Math.min(creature.y, bounds.height - creature.y) / margin, 0, 1)
 
+  const heat = config.experiments?.temperature ? temperatureAt(state, creature) : null
   return {
     foodDirectionX,
     foodDirectionY,
@@ -84,5 +88,9 @@ export function perceiveCreature(creature: CreatureState, state: SimulationState
     energyRatio: clamp(creature.energy / config.creature.maxEnergy, 0, 1),
     boundaryPressureX: creature.x < bounds.width / 2 ? edgePressureX : -edgePressureX,
     boundaryPressureY: creature.y < bounds.height / 2 ? edgePressureY : -edgePressureY,
+    ...(creature.hydration === undefined ? {} :
+      waterSignals(state.terrain, creature.x, creature.y, visionRange, creature.hydration)),
+    ...(heat ? { departure: heat.departure, stress: heat.stress } : {}),
+    ...(config.experiments?.predation ? senseTarget(state, creature) : {}),
   }
 }

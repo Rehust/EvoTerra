@@ -1,3 +1,5 @@
+import type { Experiments } from './experiments.ts'
+import type { Analysis } from '../analytics/model.ts'
 import type { RandomSource } from './random.ts'
 import type { SpatialGrid } from '../spatial/spatialGrid.ts'
 
@@ -24,6 +26,11 @@ export interface TraitRanges {
 
 /** Inherited continuous traits. Every trait has a mechanical effect. */
 export interface Traits {
+  preferred?: number
+  tolerance?: number
+  strength?: number
+  defense?: number
+  waterEfficiency?: number
   /** Multiplier on `creature.baseMovementSpeed`. */
   maxSpeed: number
   /** Multiplier on visual radius, basal cost, and movement cost. */
@@ -35,7 +42,7 @@ export interface Traits {
 }
 
 /**
- * Fixed 8 -> 12 -> 4 feed-forward parameters. Layout is row-major:
+ * Per-world feed-forward parameters. Layout is row-major:
  * `inputHiddenWeights[input * HIDDEN + hidden]`,
  * `hiddenOutputWeights[hidden * OUTPUT + output]`.
  */
@@ -55,6 +62,19 @@ export interface Genome {
 
 /** Exact values passed to the network for one creature on its latest tick. */
 export interface NeuralInputs {
+  /** Signed local climate deviation in [-1,1], absolute excess stress in [0,1]. */
+  departure?: number
+  stress?: number
+  /** Unit vector to visible prey, normalized proximity and defense. */
+  targetX?: number
+  targetY?: number
+  targetProximity?: number
+  targetDefense?: number
+  /** Hydration layouts only. Level and proximity in [0,1], unit direction components in [-1,1]. */
+  hydration?: number
+  waterProximity?: number
+  waterDirectionX?: number
+  waterDirectionY?: number
   /** -1..1 normalized x direction toward the nearest visible food (0 when none). */
   readonly foodDirectionX: number
   /** -1..1 normalized y direction toward the nearest visible food (0 when none). */
@@ -75,6 +95,9 @@ export interface NeuralInputs {
 
 /** Network outputs are tendencies; the simulation applies limits and rules. */
 export interface NeuralOutputs {
+  attack?: number
+  /** Layout 2 sigmoid action in [0,1]. */
+  drink?: number
   /** -1..1 desired horizontal movement. */
   readonly moveX: number
   /** -1..1 desired vertical movement. */
@@ -87,6 +110,13 @@ export interface NeuralOutputs {
 
 /** Runtime state of one living creature. Dead creatures are removed. */
 export interface CreatureState {
+  secondParentId?: number
+  group?: number
+  stay?: { home: number; pending: number; ticks: number }
+  cooldown?: number
+  targetId?: number | null
+  lastAttack?: string
+  hydration?: number
   readonly id: number
   readonly parentId: number | null
   readonly lineageRootId: number
@@ -133,6 +163,10 @@ export interface Terrain {
   readonly cols: number
   readonly rows: number
   readonly passable: Uint8Array
+  readonly biomes?: Uint8Array
+  readonly elevation?: Float32Array
+  readonly temperature?: Float32Array
+  readonly moisture?: Float32Array
 }
 
 export type DebugController = 'neural' | 'greedy'
@@ -142,6 +176,11 @@ export type DebugController = 'neural' | 'greedy'
  * `config.ts`; runtime code only reads from here so experiments stay repeatable.
  */
 export interface SimulationConfig {
+  readonly setup?: import('./setup.ts').WorldSetup
+  readonly founderGenome?: Genome
+  readonly experiments?: Experiments
+  readonly hydration?: boolean
+  readonly procedural?: boolean
   readonly world: WorldBounds
   readonly seed: number
   readonly founderCount: number
@@ -213,6 +252,7 @@ export interface SimulationConfig {
 
 /** Authoritative simulation state, owned by the worker. */
 export interface SimulationState {
+  analysis: Analysis
   readonly config: SimulationConfig
   readonly bounds: WorldBounds
   readonly terrain: Terrain
@@ -225,6 +265,7 @@ export interface SimulationState {
   tick: number
   elapsedSeconds: number
   births: number
+  dehydrationDeaths: number
   deaths: number
   nextCreatureId: number
 }

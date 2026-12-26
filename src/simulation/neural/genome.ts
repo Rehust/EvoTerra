@@ -1,10 +1,10 @@
+import { WATER_EFFICIENCY } from '../core/config.ts'
 import type { Genome, SimulationConfig, Traits } from '../core/types.ts'
 import type { RandomSource } from '../core/random.ts'
 import {
   HIDDEN_COUNT,
-  HIDDEN_OUTPUT_WEIGHT_COUNT,
-  INPUT_HIDDEN_WEIGHT_COUNT,
-  NETWORK_TOPOLOGY_VERSION,
+  topologyFor,
+  layout,
   assertGenomeFinite,
 } from './network.ts'
 
@@ -20,6 +20,10 @@ import {
  * negative prior would make reproduction unreachable for nearly every founder,
  * leaving selection nothing to act on.
  */
+const EXTRA_TRAITS = [
+  ['preferred', 0, 1], ['tolerance', 0.05, 0.25], ['strength', 0, 1], ['defense', 0, 1],
+] as const
+
 const EAT_BIAS_PRIOR = { min: 0.1, max: 0.7 } as const
 const REPRODUCE_BIAS_PRIOR = { min: -0.3, max: 0.3 } as const
 
@@ -38,26 +42,31 @@ const randomTrait = (
 ): number => uniform(random, range.min, range.max)
 
 export function createFounderGenome(config: SimulationConfig, random: RandomSource): Genome {
+  const topology = topologyFor(config)
+  const { inputs, outputs, temperature, predation } = layout(topology)
   const biasRange = config.network.initialBiasRange
-  return {
-    topology: NETWORK_TOPOLOGY_VERSION,
+  const genome: Genome = {
+    topology,
     traits: {
       maxSpeed: randomTrait(random, config.traits.maxSpeed),
       bodySize: randomTrait(random, config.traits.bodySize),
       visionRange: randomTrait(random, config.traits.visionRange),
       metabolicEfficiency: randomTrait(random, config.traits.metabolicEfficiency),
+      ...(config.hydration ? { waterEfficiency: randomTrait(random, WATER_EFFICIENCY) } : {}),
+      ...(temperature ? { preferred: random.next(), tolerance: uniform(random, 0.05, 0.25) } : {}),
+      ...(predation ? { strength: random.next(), defense: random.next() } : {}),
     },
     network: {
       inputHiddenWeights: randomArray(
         random,
-        INPUT_HIDDEN_WEIGHT_COUNT,
+        inputs * HIDDEN_COUNT,
         -config.network.initialWeightRange,
         config.network.initialWeightRange,
       ),
       hiddenBias: randomArray(random, HIDDEN_COUNT, -biasRange, biasRange),
       hiddenOutputWeights: randomArray(
         random,
-        HIDDEN_OUTPUT_WEIGHT_COUNT,
+        HIDDEN_COUNT * outputs,
         -config.network.initialWeightRange,
         config.network.initialWeightRange,
       ),
@@ -66,9 +75,25 @@ export function createFounderGenome(config: SimulationConfig, random: RandomSour
         uniform(random, -biasRange, biasRange),
         uniform(random, EAT_BIAS_PRIOR.min, EAT_BIAS_PRIOR.max),
         uniform(random, REPRODUCE_BIAS_PRIOR.min, REPRODUCE_BIAS_PRIOR.max),
+        ...(config.hydration ? [uniform(random, -biasRange, biasRange)] : []),
+        ...(predation ? [uniform(random, -biasRange, biasRange)] : []),
       ],
     },
   }
+  const variation = config.setup?.variation ?? 1
+  if (variation !== 1) {
+    const narrow = (key: keyof Traits, min: number, max: number) => {
+      const value = genome.traits[key]
+      const center = (min + max) / 2
+      if (value !== undefined) genome.traits[key] = center + (value - center) * variation
+    }
+    for (const key of Object.keys(config.traits) as (keyof typeof config.traits)[]) {
+      narrow(key, config.traits[key].min, config.traits[key].max)
+    }
+    narrow('waterEfficiency', WATER_EFFICIENCY.min, WATER_EFFICIENCY.max)
+    for (const [key,min,max] of EXTRA_TRAITS) narrow(key,min,max)
+  }
+  return genome
 }
 
 /** Deep copy so a child can never alias a parent's mutable arrays. */
@@ -94,6 +119,19 @@ const assertInRange = (value: number, min: number, max: number, field: string): 
 /** Full validation used at the simulation boundary and after mutation. */
 export function validateGenome(genome: Genome, config: SimulationConfig): void {
   assertGenomeFinite(genome)
+  const efficiency = genome.traits.waterEfficiency
+  if (genome.topology !== (topologyFor(config)) ||
+      (efficiency !== undefined) !== !!config.hydration) throw Error('Genome layout mismatch')
+  for (const [key, min, max] of EXTRA_TRAITS) {
+    const value = genome.traits[key]
+    const required = key === 'preferred' || key === 'tolerance'
+      ? config.experiments?.temperature : config.experiments?.predation
+    if ((value !== undefined) !== !!required) throw Error('Trait layout mismatch')
+    if (value !== undefined) assertInRange(value, min, max, key)
+  }
+  if (efficiency !== undefined) {
+    assertInRange(efficiency, WATER_EFFICIENCY.min, WATER_EFFICIENCY.max, 'waterEfficiency')
+  }
   assertInRange(genome.traits.maxSpeed, config.traits.maxSpeed.min, config.traits.maxSpeed.max, 'maxSpeed')
   assertInRange(genome.traits.bodySize, config.traits.bodySize.min, config.traits.bodySize.max, 'bodySize')
   assertInRange(
@@ -143,6 +181,13 @@ export function mutateGenome(
     range: { readonly min: number; readonly max: number },
   ): number => mutate(value, range.min, range.max, (range.max - range.min) * mutation.traitFraction)
 
+  if (child.traits.waterEfficiency !== undefined) {
+    child.traits.waterEfficiency = mutateTrait(child.traits.waterEfficiency, WATER_EFFICIENCY)
+  }
+  for (const [key, min, max] of EXTRA_TRAITS) {
+    const value = child.traits[key]
+    if (value !== undefined) child.traits[key] = mutateTrait(value, { min, max })
+  }
   child.traits.maxSpeed = mutateTrait(child.traits.maxSpeed, config.traits.maxSpeed)
   child.traits.bodySize = mutateTrait(child.traits.bodySize, config.traits.bodySize)
   child.traits.visionRange = mutateTrait(child.traits.visionRange, config.traits.visionRange)

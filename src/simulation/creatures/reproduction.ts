@@ -1,10 +1,13 @@
+import { PAIR_RADIUS } from '../core/config.ts'
+import { clearPath } from './predation.ts'
+import { crossover } from '../neural/crossover.ts'
 import type { CreatureState, SimulationState } from '../core/types.ts'
 import { mutateGenome } from '../neural/genome.ts'
 import { isCirclePassable } from '../terrain/terrain.ts'
 import { createOffspringCreature } from './creature.ts'
 
 /**
- * Asexual reproduction. Eligibility is explicit; placement is a fixed,
+ * Single- and two-parent reproduction. Eligibility is explicit; placement is a fixed,
  * deterministic sequence of nearby candidates; energy moves from parent to
  * child rather than being created.
  */
@@ -75,13 +78,19 @@ export function findOffspringPosition(
  * population) or null when any condition fails. Failure never transfers energy
  * or allocates an id.
  */
-export function tryReproduce(state: SimulationState, parent: CreatureState): CreatureState | null {
+export function tryReproduce(state: SimulationState, parent: CreatureState, partner?: CreatureState): CreatureState | null {
   if (!canReproduce(parent, state)) return null
 
-  const position = findOffspringPosition(parent, state)
+  if (Boolean(partner) !== !!state.config.experiments?.paired) return null
+  if (partner && (partner.id <= parent.id || partner.genome.topology !== parent.genome.topology ||
+      !canReproduce(partner, state) || Math.hypot(parent.x - partner.x, parent.y - partner.y) > PAIR_RADIUS ||
+      !clearPath(state, parent, partner))) return null
+  const maxRadius = state.config.creature.baseRadius * state.config.traits.bodySize.max
+  const position = findOffspringPosition(partner ? { ...parent, radius: maxRadius } : parent, state)
   if (position === null) return null
 
-  const genome = mutateGenome(parent.genome, state.config, state.random)
+  const inherited = partner ? crossover(parent.genome, partner.genome, state.random.next) : parent.genome
+  const genome = mutateGenome(inherited, state.config, state.random)
   const child = createOffspringCreature(
     state.nextCreatureId,
     parent,
@@ -89,9 +98,15 @@ export function tryReproduce(state: SimulationState, parent: CreatureState): Cre
     position.x,
     position.y,
     state.config,
+    partner,
   )
 
-  parent.energy -= state.config.reproduction.offspringEnergyTransfer
+  const cost = state.config.reproduction.offspringEnergyTransfer / (partner ? 2 : 1)
+  if (partner) {
+    partner.energy -= cost
+    partner.reproductionCooldownSeconds = state.config.reproduction.cooldownSeconds
+  }
+  parent.energy -= cost
   parent.reproductionCooldownSeconds = state.config.reproduction.cooldownSeconds
 
   state.nextCreatureId += 1

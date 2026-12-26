@@ -62,6 +62,11 @@ export const FOOD_DENSITY_SATURATION = 40
 export const CREATURE_BASE_RADIUS = 2.5
 export const BASE_MOVEMENT_SPEED = 60
 export const MAX_ENERGY = 100
+export const WATER_EFFICIENCY = { min: 0.5, max: 2 } as const
+export const WATER_LOSS_PER_SECOND = 0.005
+export const DRINK_PER_SECOND = 0.25
+export const DRINK_THRESHOLD = 0.5
+export const BANK_REACH = 2
 export const BASAL_MAINTENANCE_PER_SECOND = 0.35
 export const MOVEMENT_ENERGY_PER_WORLD_UNIT = 0.012
 export const EAT_OUTPUT_THRESHOLD = 0.55
@@ -91,6 +96,9 @@ export const REPRODUCTION_COOLDOWN_SECONDS = 12
 export const REPRODUCTION_ENERGY_THRESHOLD = 60
 export const OFFSPRING_ENERGY_TRANSFER = 30
 export const REPRODUCE_OUTPUT_THRESHOLD = 0.8
+/** Suggested only for newly enabled paired runs. Earlier saves retain their threshold. */
+export const NEW_PAIR_OUTPUT_THRESHOLD = 0.6
+export const PAIR_RADIUS = 24
 export const OFFSPRING_PLACEMENT_ATTEMPTS = 16
 
 export const DEFAULT_SIMULATION_CONFIG: SimulationConfig = {

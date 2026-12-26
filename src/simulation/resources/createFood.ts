@@ -1,3 +1,4 @@
+import { habitatAt } from '../terrain/generateTerrain.ts'
 import type { RandomSource } from '../core/random.ts'
 import type { FoodResource, SimulationConfig, Terrain } from '../core/types.ts'
 import { isPassableAt } from '../terrain/terrain.ts'
@@ -19,7 +20,7 @@ export function createFoodResources(
   const resources: FoodResource[] = []
   let id = 0
   let attempts = 0
-  const maxAttempts = food.patchCount * 8
+  const maxAttempts = food.patchCount * 32
 
   while (resources.length < food.patchCount && attempts < maxAttempts) {
     attempts += 1
@@ -27,6 +28,7 @@ export function createFoodResources(
     const y = food.capacity + random.next() * (world.height - food.capacity * 2)
     if (!isPassableAt(terrain, x, y)) continue
 
+    if (terrain.biomes && random.next() >= habitatAt(terrain, x, y).food) continue
     resources.push({
       id,
       x,
@@ -42,10 +44,10 @@ export function createFoodResources(
 }
 
 /** Advances food regeneration for one fixed step, clamped to capacity. */
-export function stepFoodRegeneration(resources: FoodResource[], timestepSeconds: number): void {
+export function stepFoodRegeneration(resources: FoodResource[], timestepSeconds: number, growth?: (p: FoodResource) => number): void {
   for (const resource of resources) {
     resource.amount = clampFoodAmount(
-      regenerateFood(resource.amount, resource.regenerationPerSecond, timestepSeconds),
+      regenerateFood(resource.amount, resource.regenerationPerSecond * (growth?.(resource) ?? 1), timestepSeconds),
       resource.capacity,
     )
   }

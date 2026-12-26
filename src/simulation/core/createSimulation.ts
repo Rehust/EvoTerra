@@ -1,3 +1,7 @@
+import { experimentSchema, enabled } from './experiments.ts'
+import { emptyAnalysis } from '../analytics/model.ts'
+import { updateAnalysis } from '../analytics/update.ts'
+import { generateTerrain } from '../terrain/generateTerrain.ts'
 import { createRandom } from './random.ts'
 import { rebuildCreatureGrid } from './indexes.ts'
 import { createFounderCreature } from '../creatures/creature.ts'
@@ -168,7 +172,22 @@ export function createSimulation(config: SimulationConfig): SimulationState {
   assertValidSimulationConfig(config)
 
   const random = createRandom(config.seed)
-  const terrain = createStarterTerrain(config, random)
+  const terrain = config.procedural ? generateTerrain(config, random) : createStarterTerrain(config, random)
+  // Classic habitats have no freshwater. Disable the experiment before drawing genomes.
+  if (config.hydration && !terrain.biomes?.includes(2)) config = { ...config, hydration: false }
+  if (config.experiments) {
+    const e = experimentSchema.parse(config.experiments)
+    if (!terrain.temperature) {
+      e.temperature = e.migration = false
+      e.seasonTicks = 0
+      e.events = []
+    }
+    if (e.events.some(event => event.col >= terrain.cols || event.row >= terrain.rows)) {
+      throw Error('Event center outside terrain')
+    }
+    config = { ...config, experiments: enabled(e) ? e : undefined }
+  }
+  if (config.founderGenome) validateGenome(config.founderGenome, config)
   const food = createFoodResources(config, terrain, random)
 
   const foodGrid = new SpatialGrid<FoodResource>(
@@ -190,6 +209,7 @@ export function createSimulation(config: SimulationConfig): SimulationState {
   )
 
   const state: SimulationState = {
+    analysis: emptyAnalysis(),
     config,
     bounds: config.world,
     terrain,
@@ -201,9 +221,11 @@ export function createSimulation(config: SimulationConfig): SimulationState {
     tick: 0,
     elapsedSeconds: 0,
     births: 0,
+    dehydrationDeaths: 0,
     deaths: 0,
     nextCreatureId: config.founderCount,
   }
   rebuildCreatureGrid(state)
+  updateAnalysis(state, true)
   return state
 }
