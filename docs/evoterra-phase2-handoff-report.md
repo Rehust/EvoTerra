@@ -123,3 +123,18 @@ The plan (§7.3) permits tuning documented coefficients after a small determinis
 exist and are tested, so biome data slots into the existing `WORLD` event and terrain checks without
 protocol churn. Practical alternative if visual polish matters more: run the deferred manual browser
 checklist first (it is the one unverified area), then decide.
+
+## Phase 4 follow-up · 2026-12-26
+
+The new evolution test ran twice per replay comparison in a temporary V8 harness
+with TypeScript transpilation and lightweight assertions. Seed 2026 used one
+founder, a three-creature cap, no rocks, one replenishing food patch, a 0.2 s
+maturity threshold and a founder biased toward feeding and reproduction.
+Within 30 fixed steps the child arrived at tick 7 and the grandchild at tick 14.
+The three shared a root. The child network mutated, the founder genome remained
+unchanged and the birth records matched across runs.
+
+A separate default run (seed 20261111, 6,000 steps at 30 Hz) ended with 64 living
+creatures, 12 births, 48 deaths and 56 surviving lineages. The generation counts
+were 55 founders, four children and five grandchildren. These are observations
+from a single seed. See the [later Chromium results](performance.md#browser-acceptance). Full Vitest and locked production build checks remain open.

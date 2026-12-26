@@ -2,10 +2,11 @@
 
 > **Project:** EvoTerra — a browser-based 2D artificial-life sandbox.
 > The specifications call the concept **Neural Creatures**; the repository and product name are **EvoTerra**.
-> **Status:** Phase 1 (app shell, PixiJS renderer, camera), Phase 2 (deterministic simulation worker),
-> and Phase 3 (creature, food, energy, death loop) are complete. Phase 4 (reproduction and evolution)
-> is partially complete as a bounded asexual-reproduction slice. See `README.md` for what actually runs.
-> **Last updated:** 2026-11-12 (see §16.5)
+> **Status:** Phases 1–3 implemented. Phases 4–7 have code and simulation coverage.
+> Phases 8–14 add opt-in survival, reproduction, climate and observation systems.
+> Phases 15–20 add custom worlds, data validation, inspection, exchange and release checks.
+> Chromium 131 passed isolated browser checks. Locked builds and physical device checks remain open. See the roadmap in README.
+> **Last updated:** 2026-12-26 (see §16.5)
 > **Maintainer:** the human project owner.
 > **Development model:** solo, vibecoded by coding agents; no external reviewer or PR-approval gate.
 
@@ -387,11 +388,21 @@ Build a complete runnable vertical slice before expanding the world or ecosystem
 | 6 | Sandbox and persistence | Pan/zoom, overlays, inspector, speed/step controls, statistics, versioned IndexedDB save/load, clear errors |
 | 7 | Profiling and stabilization | Separate render/sim profiling, population benchmarks, no unbounded growth, documented limits, advanced features optional |
 
-**Current phase:** Phase 1, Phase 2, and Phase 3 are complete. Phase 4 is partially complete: asexual
-reproduction, deep-copy inheritance, bounded seeded mutation, lineage metadata, birth/death counters,
-and seeded replay are implemented and tested; broader evolution tooling, species analysis, and any
-Phase 5+ work (procedural biomes, noise, hydration, persistence) is not. Do not add Phase 5+ features
-without a maintainer request.
+**Current work:** The maintainer requested all phases. Finish verification of the Phase 4–20
+changes using the roadmap tracker. The worker defaults to procedural terrain with a classic
+comparison mode. STEP advances paused worlds. SAVE and LOAD use request IDs and version 1 (baseline), version 2 (hydration) or version 3 (expanded experiments)
+checkpoints validated by Zod in `src/simulation/core/save.ts`. The browser stores the serialized
+checkpoint via `idb` in `src/persistence/worldStore.ts`. Bump the simulation version when changing
+seeded reconstruction rules. Keep historical statistics bounded. The worker owns experiment settings and analytics.
+The optional version 3 pairedThreshold applies only to paired births. Older saves use the configured
+reproduction threshold. The new-world UI proposes 0.6 when pairing is first enabled.
+Custom INIT options and founder genome imports use a version 4 envelope around a legacy world.
+Keep settings bounded in setup.ts and validate imports against the active neural layout.
+EXPORT_GENOME returns GENOME only on request. WORLD carries static climate and elevation fields.
+STATS includes current biome and group aggregates. Keep at most 120 observations in the UI.
+INIT selects a fixed neural layout. Layout ID minus one uses bits 1, 2 and 4 for hydration,
+thermal stress and predation. FAMILY queries require the active run ID and a request ID.
+Keep observation-only features independent of neural inputs, mechanics and RNG.
 
 Detailed acceptance criteria live in `docs/neural-creatures-project-description.md` §13.
 
@@ -576,6 +587,11 @@ Remove outdated content during review instead of letting it accumulate.
 
 | Date | Change | Reason |
 |---|---|---|
+| 2026-12-26 | Added custom INIT, version 4, genome exchange and cohort summaries | Reproduce custom runs and keep observation data bounded |
+| 2026-12-26 | Added optional pairedThreshold to version 3 | Preserve earlier replay while tuning newly enabled paired runs |
+| 2026-12-26 | Added Phase 9–14 settings, FAMILY requests, analytics and checkpoint version 3 | Retain previous layouts and isolate optional experiments |
+| 2026-12-26 | Added optional hydration, layout 2 (12–12–5) and checkpoint version 2 | Preserve baseline replay and version 1 checkpoints |
+| 2026-12-26 | Recorded procedural terrain, checkpoint ownership and protocol, and remaining verification | Maintainer requested work across all phases |
 | 2026-11-12 | Initial `AGENTS.md` created from the project description and technology stack | Establish agent rules, architecture guardrails, and self-maintenance process |
 | 2026-11-12 | Recorded the solo vibecoded development model: no external reviewers or PR-approval gate | Maintainer direction; agents self-review and verify instead |
 | 2026-11-12 | Recorded Phase 1 complete / Phase 2 partial, and replaced the documented checks with the scripts that actually exist (`npm run test`, `npm run typecheck`, `npm run build`, `npm run preview`) | The repository is scaffolded, so the status line, phase table, and verification commands must match reality |
