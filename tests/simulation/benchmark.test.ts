@@ -20,6 +20,7 @@ const SEED = 2026
 
 const benchmarkConfig = (founders: number): SimulationConfig => ({
   ...DEFAULT_SIMULATION_CONFIG,
+  procedural: true,
   founderCount: founders,
   // Allow the hereditary loop to run during the measurement.
   maxPopulation: founders * 2,

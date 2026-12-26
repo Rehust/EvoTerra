@@ -28,7 +28,7 @@ interface SimulationWorkerScope {
 
 const scope = self as unknown as SimulationWorkerScope
 
-const session = new SimulationSession(DEFAULT_SIMULATION_CONFIG)
+const session = new SimulationSession({ ...DEFAULT_SIMULATION_CONFIG, procedural: true })
 
 const post = (event: WorkerEvent): void => scope.postMessage(event)
 

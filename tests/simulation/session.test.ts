@@ -103,7 +103,7 @@ describe('SimulationSession', () => {
 
     expect(session.handleCommand({ type: 'START' })).toHaveLength(1)
     expect(session.handleCommand({ type: 'START' })).toHaveLength(0)
-    expect(session.handleCommand({ type: 'PAUSE' })).toHaveLength(1)
+    expect(session.handleCommand({ type: 'PAUSE' }).map(e => e.type)).toEqual(['STATUS', 'SNAPSHOT', 'STATS'])
     expect(session.handleCommand({ type: 'PAUSE' })).toHaveLength(0)
   })
 

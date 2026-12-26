@@ -1,5 +1,15 @@
+import { configure, standard, type WorldSetup } from './setup.ts'
+import { habitatAt } from '../terrain/generateTerrain.ts'
+import { hiddenActivations } from '../neural/network.ts'
+import { temperatureAt } from '../creatures/temperature.ts'
+import { computeBasalCost } from '../creatures/energy.ts'
+import { familyGraph } from '../analytics/ancestry.ts'
+import { canDrink } from '../creatures/hydration.ts'
+import { readGenome, decodeWorld, encodeWorld, HISTORY_LIMIT, type Sample } from './save.ts'
 import {
   DEFAULT_SPEED_MULTIPLIER,
+  DRINK_THRESHOLD,
+  WATER_LOSS_PER_SECOND,
   FIXED_TIMESTEP_SECONDS,
   MAX_CATCH_UP_STEPS,
   SNAPSHOT_INTERVAL_SECONDS,
@@ -34,6 +44,7 @@ import type {
 export class SimulationSession {
   private readonly config: SimulationConfig
   private state: SimulationState
+  private history: Sample[] = []
   private running = false
   private speed: SpeedMultiplier = DEFAULT_SPEED_MULTIPLIER
   private accumulatorSeconds = 0
@@ -52,7 +63,35 @@ export class SimulationSession {
   handleCommand(command: ClientCommand): WorkerEvent[] {
     switch (command.type) {
       case 'INIT':
-        return this.init(command.seed)
+        return this.init(command.seed, command.procedural, command.hydration, command.experiments, command.setup, command.genome)
+      case 'EXPORT_GENOME': {
+        const c = this.state.creatures.find(c => c.id === command.creatureId)
+        if (!c) throw Error('Select a living creature to export')
+        return [{ type: 'GENOME', creatureId: c.id, data: JSON.stringify({ version: 1, genome: c.genome }) }]
+      }
+      case 'FAMILY':
+        if (!this.state.config.experiments?.ancestry || command.runId !== this.runId) return []
+        return [{ type: 'FAMILY_RESULT', runId: this.runId, requestId: command.requestId,
+          graph: familyGraph(this.state.analysis.relatives, command.focus, command.descendants) }]
+      case 'STEP':
+        if (this.running) return []
+        stepSimulation(this.state, FIXED_TIMESTEP_SECONDS)
+        return [{ type: 'STATUS', status: this.status() }, this.nextSnapshot(), this.statsEvent()]
+      case 'SAVE':
+        return [{ type: 'SAVED', requestId: command.requestId, data: encodeWorld(this.state, this.speed, this.history) }]
+      case 'LOAD': {
+        try {
+          const restored = decodeWorld(command.data, this.config)
+          this.replaceState(restored.state)
+          this.running = false
+          this.speed = restored.speed
+          this.history = restored.history
+          return [{ type: 'STATUS', status: this.status() }, this.worldEvent(),
+            this.nextSnapshot(), this.statsEvent(), { type: 'LOADED', requestId: command.requestId }]
+        } catch {
+          return [{ type: 'SAVE_ERROR', requestId: command.requestId, message: 'Invalid or incompatible save. The current world was kept.' }]
+        }
+      }
       case 'START':
         if (this.running) return []
         this.running = true
@@ -63,9 +102,9 @@ export class SimulationSession {
       case 'PAUSE':
         if (!this.running) return []
         this.running = false
-        return [{ type: 'STATUS', status: this.status() }]
+        return [{ type: 'STATUS', status: this.status() }, this.nextSnapshot(), this.statsEvent()]
       case 'RESET': {
-        this.loadState(this.state.config.seed)
+        this.replaceState(createSimulation(this.state.config))
         return [
           { type: 'STATUS', status: this.status() },
           this.worldEvent(),
@@ -121,10 +160,20 @@ export class SimulationSession {
     return events
   }
 
-  private init(seed: number): WorkerEvent[] {
+  private init(seed: number, procedural = this.config.procedural, hydration = this.config.hydration,
+    experiments = this.config.experiments, setup?: WorldSetup, genome?: string): WorkerEvent[] {
+    const base = setup || genome !== undefined ? configure(this.config, setup ?? standard) : this.config
+    let next: SimulationState
+    try {
+      const founderGenome = genome === undefined ? undefined : readGenome(genome)
+      next = createSimulation({ ...base, seed, procedural, hydration, experiments, founderGenome })
+    } catch (error) {
+      if (genome !== undefined) throw Error('Invalid genome or incompatible neural layout. Current world kept.')
+      throw error
+    }
     this.running = false
     this.speed = DEFAULT_SPEED_MULTIPLIER
-    this.loadState(seed)
+    this.replaceState(next)
     return [
       { type: 'READY', status: this.status() },
       this.worldEvent(),
@@ -133,8 +182,9 @@ export class SimulationSession {
     ]
   }
 
-  private loadState(seed: number): void {
-    this.state = createSimulation({ ...this.config, seed })
+  private replaceState(state: SimulationState): void {
+    this.state = state
+    this.history = []
     this.runId += 1
     this.sequence = 0
     this.accumulatorSeconds = 0
@@ -152,6 +202,10 @@ export class SimulationSession {
 
   private status(): SimulationStatus {
     return {
+      setup: this.state.config.setup,
+      imported: !!this.state.config.founderGenome,
+      experiments: this.state.config.experiments,
+      hydration: !!this.state.config.hydration,
       running: this.running,
       speed: this.speed,
       seed: this.state.config.seed,
@@ -173,18 +227,30 @@ export class SimulationSession {
         cols: this.state.terrain.cols,
         rows: this.state.terrain.rows,
         passable: this.state.terrain.passable,
+        biomes: this.state.terrain.biomes,
+        elevation: this.state.terrain.elevation,
+        moisture: this.state.terrain.moisture,
+        temperature: this.state.terrain.temperature,
       },
     }
   }
 
   private statsEvent(): StatsEvent {
-    return { type: 'STATS', stats: computeStats(this.state) }
+    const stats = computeStats(this.state)
+    const { tick, population, meanSpeedTrait } = stats
+    if (this.history.at(-1)?.tick !== tick) {
+      this.history.push({ tick, population, meanSpeedTrait })
+      if (this.history.length > HISTORY_LIMIT) this.history.shift()
+    }
+    return { type: 'STATS', stats, history: this.history.slice() }
   }
 
   private nextSnapshot(): SnapshotEvent {
     this.sequence += 1
     const creatures: CreatureSnapshot[] = this.state.creatures.map((creature) => ({
       id: creature.id,
+      ...(creature.group ? { group: creature.group } : {}),
+      ...((creature.cooldown ?? 0) > 0.75 ? { attacking: true } : {}),
       x: creature.x,
       y: creature.y,
       radius: creature.radius,
@@ -211,11 +277,31 @@ export class SimulationSession {
 
   private creatureDetails(creatureId: number, requestId: number): CreatureDetailsEvent {
     const creature = this.state.creatures.find((candidate) => candidate.id === creatureId)
+    const climate = creature && temperatureAt(this.state, creature)
     const details: CreatureDetails | null =
       creature === undefined
         ? null
         : {
             creatureId: creature.id,
+            biome: this.state.terrain.biomes ? habitatAt(this.state.terrain, creature.x, creature.y).name : 'Grass',
+            hidden: creature.ageSeconds > 0 && this.state.config.debugController === 'neural'
+              ? hiddenActivations(creature.genome, creature.lastInputs) : undefined,
+            secondParentId: creature.secondParentId,
+            group: creature.group,
+            climate: climate ? {
+              local: climate.local, stress: climate.stress,
+              extraCost: climate.stress * computeBasalCost(this.state.config, creature.genome.traits, 1),
+            } : undefined,
+            hunting: this.state.config.experiments?.predation ? {
+              target: creature.targetId ?? null, cooldown: creature.cooldown ?? 0,
+              outcome: creature.lastAttack ?? 'No attempt',
+            } : undefined,
+            water: creature.hydration === undefined ? undefined : {
+              level: creature.hydration,
+              lossPerSecond: WATER_LOSS_PER_SECOND / creature.genome.traits.waterEfficiency!,
+              inReach: canDrink(creature, this.state.terrain),
+              wantsDrink: (creature.lastOutputs.drink ?? 0) >= DRINK_THRESHOLD,
+            },
             alive: creature.alive,
             parentId: creature.parentId,
             lineageRootId: creature.lineageRootId,
