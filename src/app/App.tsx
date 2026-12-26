@@ -1,12 +1,18 @@
+import { Experiments } from '../components/Experiments.tsx'
+import { ClimatePanel } from '../components/ClimatePanel.tsx'
+import { AncestryPanel } from '../components/AncestryPanel.tsx'
+import { SpeciesPanel } from '../components/SpeciesPanel.tsx'
+import { HistoryPanel } from '../components/HistoryPanel.tsx'
 import { useCallback, useEffect, useState } from 'react'
 import { WorldViewport } from '../components/WorldViewport.tsx'
 import { CreatureInspector } from '../components/inspector/CreatureInspector.tsx'
+import { EvolutionPanel } from '../components/EvolutionPanel.tsx'
 import { TerrainPanel } from '../components/terrain/TerrainPanel.tsx'
 import {
   DEFAULT_OVERLAYS,
   describeTerrainCell,
-  type CellDescription,
   type OverlayOptions,
+  type OverlayToggle,
 } from '../rendering/terrainOverlay.ts'
 import {
   FIXED_TIMESTEP_SECONDS,
@@ -23,6 +29,7 @@ const formatNumber = (value: number, digits = 0): string =>
 
 function App() {
   const {
+    observations, family, requestFamily, history, notice, busy, checkpoint,
     status,
     error,
     stats,
@@ -37,8 +44,10 @@ function App() {
 
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [overlays, setOverlays] = useState<OverlayOptions>(DEFAULT_OVERLAYS)
-  const [picked, setPicked] = useState<CellDescription | null>(null)
+  const [picked, setPicked] = useState<{x: number; y: number} | null>(null)
 
+  const [group, setGroup] = useState<number | null>(null)
+  const [route, setRoute] = useState<number | null>(null)
   const running = status?.running ?? false
   const initialized = status !== null
   const workerState = error !== null ? 'error' : initialized ? 'ready' : 'starting'
@@ -52,29 +61,20 @@ function App() {
     [clearInspection, requestInspect],
   )
 
-  // A click resolves to a creature, or to a terrain cell when it misses every
-  // creature. Both cases come from one pointer pick in the renderer. The world
-  // is read through the getter so this callback stays stable for the renderer.
   const handlePick = useCallback(
     (creatureId: number | null, point: { x: number; y: number } | null): void => {
       handleSelect(creatureId)
-      if (creatureId !== null || point === null) {
-        setPicked(null)
-        return
-      }
-      const world = getWorld()
-      const snapshot = getSnapshot()
-      setPicked(
-        world === null || snapshot === null
-          ? null
-          : describeTerrainCell(world.bounds, world.terrain, snapshot.food, point.x, point.y),
-      )
+      setPicked(creatureId === null ? point : null)
     },
-    [getSnapshot, getWorld, handleSelect],
+    [handleSelect],
   )
 
-  const handleToggleOverlay = useCallback((key: keyof OverlayOptions): void => {
-    setOverlays((current) => ({ ...current, [key]: !current[key] }))
+  const handleToggleOverlay = useCallback((key: OverlayToggle): void => {
+    setOverlays(current => {
+      const field = key === 'temperature' || key === 'elevation' || key === 'moisture'
+      return { ...current, ...(field ? { temperature: false, elevation: false, moisture: false } : {}),
+        [key]: !current[key] }
+    })
   }, [])
 
   const visionRange = inspection.status === 'found' ? inspection.details.traits.visionRange : null
@@ -91,10 +91,15 @@ function App() {
   const runId = status?.runId ?? null
   useEffect(() => {
     setSelectedId(null)
+    setGroup(null)
+    setRoute(null)
     setPicked(null)
     clearInspection()
   }, [runId, clearInspection])
 
+  const latest = picked && getSnapshot()
+  const cell = picked && world && latest?.runId === world.runId
+    ? describeTerrainCell(world.bounds, world.terrain, latest.food, picked.x, picked.y) : null
   const population = stats?.population ?? status?.population ?? 0
   const births = stats?.births ?? status?.births ?? 0
   const deaths = stats?.deaths ?? status?.deaths ?? 0
@@ -104,9 +109,26 @@ function App() {
     <div className="app">
       <header className="topbar">
         <div className="brand">
-          <span className="brand__mark" aria-hidden="true" />
+          <svg className="brand__mark" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <path d="M5 28C5 10 21 17 29 4M7 32C15 20 31 26 31 8" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+            <path d="M10 18l7 7m0-11 6 7m0-10 5 5" stroke="currentColor" strokeWidth="2" />
+          </svg>
           <h1>EvoTerra</h1>
-          <span className="brand__tag">creature simulation</span>
+          <span className="brand__tag">Evolution observatory</span>
+        </div>
+        <div className="world-actions">
+          <button className="button" disabled={!initialized || busy || running}
+            onClick={() => send({ type: 'INIT', seed: ((status?.seed ?? 0) + 1) >>> 0, procedural: true, setup: status?.setup, hydration: status?.hydration, experiments: status?.experiments })}>
+            New map
+          </button>
+          <button className="button" disabled={!initialized || busy || running}
+            onClick={() => send({ type: 'INIT', seed: status?.seed ?? 0, setup: status?.setup, procedural: !world?.terrain.biomes })}>
+            {world?.terrain.biomes ? 'Classic habitat' : 'Biome habitat'}
+          </button>
+          <button className="button" title="Replace the local checkpoint" disabled={!initialized || busy}
+            onClick={() => checkpoint('save')}>Save</button>
+          <button className="button" disabled={!initialized || busy || running}
+            onClick={() => checkpoint('load')}>Load</button>
         </div>
         <p className={`worker-state worker-state--${workerState}`}>
           <span className="worker-state__dot" aria-hidden="true" />
@@ -120,6 +142,7 @@ function App() {
         </p>
       </header>
 
+      {notice && <p className="notice" role="status">{notice}</p>}
       {error !== null ? (
         <p className="banner banner--error" role="alert">
           {error}
@@ -131,19 +154,34 @@ function App() {
           getSnapshot={getSnapshot}
           getWorld={getWorld}
           selectedId={selectedId}
-          overlays={overlays}
+          overlays={{ ...overlays, group, route, climate: status?.experiments }}
           visionRange={visionRange}
           onPick={handlePick}
         />
         <aside className="sidebar">
+          {selectedId !== null && status?.experiments?.ancestry && (
+            <AncestryPanel key={selectedId} selected={selectedId} graph={family} tick={tick}
+              request={requestFamily} select={handleSelect} />
+          )}
+          {selectedId !== null && <CreatureInspector inspection={inspection} exportGenome={() =>
+            send({ type: 'EXPORT_GENOME', creatureId: selectedId })} />}
+          <EvolutionPanel stats={stats} />
+          {status && world && <Experiments key={"setup-" + runId} terrain={world.terrain} status={status} send={send} busy={busy} />}
+          {status?.experiments && <ClimatePanel settings={status.experiments} tick={tick}
+            migration={stats?.migration} route={route} choose={setRoute} />}
+          {stats?.classification && <SpeciesPanel key={"groups-" + runId} procedural={!!world?.terrain.biomes}
+            data={stats.classification} selected={group} choose={setGroup} />}
           <TerrainPanel
             world={world}
             totalFood={stats?.totalFood ?? 0}
-            picked={picked}
+            picked={cell}
+            climate={status?.experiments}
+            tick={tick}
             overlays={overlays}
             onToggle={handleToggleOverlay}
           />
-          <CreatureInspector inspection={inspection} />
+          <HistoryPanel key={"history-" + runId} samples={history} observations={observations}
+            biomes={!!world?.terrain.biomes} groups={stats?.classification?.groups.length} seed={status?.seed ?? 0} />
         </aside>
       </main>
 
@@ -153,7 +191,7 @@ function App() {
             type="button"
             className="button button--primary"
             onClick={() => send({ type: 'START' })}
-            disabled={!initialized || running}
+            disabled={!initialized || running || busy}
           >
             Start
           </button>
@@ -169,11 +207,13 @@ function App() {
             type="button"
             className="button"
             onClick={() => send({ type: 'RESET' })}
-            disabled={!initialized}
+            disabled={!initialized || busy}
           >
             Reset
           </button>
 
+          <button className="button" disabled={!initialized || running || busy}
+            onClick={() => send({ type: 'STEP' })}>Step</button>
           <div className="speeds" role="group" aria-label="Simulation speed">
             {SPEED_MULTIPLIERS.map((multiplier: SpeedMultiplier) => {
               const selected = status?.speed === multiplier
@@ -184,7 +224,7 @@ function App() {
                   className="button button--speed"
                   aria-pressed={selected}
                   onClick={() => send({ type: 'SET_SPEED', speed: multiplier })}
-                  disabled={!initialized}
+                  disabled={!initialized || busy}
                 >
                   {multiplier}×
                 </button>
@@ -232,12 +272,6 @@ function App() {
           </div>
         </dl>
       </footer>
-
-      <p className="footnote">
-        Neural-network-driven creatures search for finite food, manage energy, die, and reproduce
-        asexually with bounded mutation. One deterministic worker; terrain is a bounded grassland
-        test habitat.
-      </p>
     </div>
   )
 }
