@@ -1,0 +1,33 @@
+name: Release checks
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+      - run: npm run build
+      - name: Exercise the production preview in a fresh Chromium profile
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" playwright-core@1.55.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright-core" install --with-deps chromium
+          npm run preview -- --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node scripts/browser-check.cjs
+      - name: Package the verified static site
+        uses: actions/upload-artifact@v4
+        with:
+          name: evoterra-site
+          path: dist/
+          if-no-files-found: error
